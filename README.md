@@ -1,44 +1,66 @@
-Ruijie RG-MA3063 (V2 / V3) — NAND Partition Layout Modification
+# Ruijie RG-MA3063 (V2 / V3): NAND Partition Layout Mod
 
+Expand OpenWrt `/overlay` to **56 MB** by merging the unused NAND partitions, without rewriting `0:mibib`.
 
-Overview
+## Table of Contents
 
-The Ruijie RG-MA3063 is a retired Chinese ISP router widely available on the secondhand market. On the stock dual-boot partition layout, only rootfs (50 MB) is utilized by OpenWrt, leaving less than 15 MB of usable /overlay space after booting while the remaining ~68 MB of NAND flash sits completely idle.
-This modification overrides the stock SMEM partition table via Device Tree (fixed-partitions) and merges the unused secondary firmware and vendor partitions (rootfs_1, ttyMTD, productinfo, and data) into a single expanded mtd16 (data) partition, increasing usable /overlay storage to 56.0 MB (~52.8 MB free after boot).
+- [Overview](#overview)
+- [Hardware Revisions](#hardware-revisions)
+- [How It Works](#how-it-works)
+- [Implementation](#implementation)
+- [Partition Layout](#partition-layout)
+- [Installation](#installation)
+- [Upgrades and Factory Reset](#upgrades-and-factory-reset)
+- [Reverting](#reverting)
+- [Troubleshooting](#troubleshooting)
+- [Verification](#verification)
 
-Hardware Revisions Comparison (V2 vs. V3)
+## Overview
 
-Both V2 and V3 share the exact same stock NAND partition layout and Wi-Fi radio chipset, allowing this partition merge and preinit script to work identically on both revisions. However, there are critical hardware differences between the two boards:
+The Ruijie RG-MA3063 is a retired Chinese ISP router widely available secondhand. With the stock dual-boot layout, OpenWrt only uses `rootfs` (50 MB), which leaves less than 15 MB of `/overlay` while about 68 MB of NAND sits idle.
 
-Component / Feature	Ruijie RG-MA3063 V2	Ruijie RG-MA3063 V3
-SoC / CPU
-	Qualcomm IPQ5000	Qualcomm IPQ5018
-RAM
-	256 MB (integrated / SiP)	256 MB (discrete external chip)
-SPI-NAND Flash
-	Fudan Micro (128 MB, 3.3V)	Winbond (128 MB, 1.8V)
-UART Serial Logic
-	3.3V TTL	1.8V TTL (can be modded to 3.3V on PCB)
-LED GPIOs
-	Revision-specific GPIO mapping	Different LED GPIO mapping from V2
-Wi-Fi Radio & Partitions
-	Identical radio & stock partition table	Identical radio & stock partition table
+This mod overrides the SMEM partition table from the Device Tree (`fixed-partitions`) and merges `rootfs_1`, `ttyMTD`, `productinfo` and `data` into one `data` partition (`mtd16`).
 
-Hardware Revisions Comparison (V2 vs. V3)Ekspor ke Spreadsheet
+| | Result |
+| --- | --- |
+| Merged partition size | 67.875 MB |
+| `/overlay` size | 56.0 MB |
+| Free after boot | ~52.8 MB |
 
-How It Works
+> [!WARNING]
+> This mod **erases** the stock `rootfs_1`, `ttyMTD`, `productinfo` and `data` partitions. Back them up first. Flashing another image restores the partition table, **not** their contents.
 
-1. Non-Destructive Partition Override (fixed-partitions): Instead of modifying the factory 0:mibib partition on the NAND chip, this mod defines compatible = "fixed-partitions"; inside the &qpic_nand node in the .dts file. Reverting to the stock partition layout is as simple as flashing a standard OpenWrt image.
-2. Automatic UBI Attach (ubi.mtd=data): Passing ubi.mtd=data in chosen -> bootargs-append instructs the Linux kernel to automatically attach mtd16 (data) as ubi1 during early boot.
-3. Automated Preinit Volume Setup (/files/lib/preinit/79_data_overlay): A preinit_main hook automatically creates the rootfs_data UBI volume on ubi1, verifies UBIFS readiness, and removes the redundant rootfs_data volume from ubi0 (mtd15).
-4. Read-Only Protection: Critical bootloader and calibration partitions (0:sbl1, 0:mibib, 0:art, etc.) are explicitly marked read-only; to prevent accidental erasure.
+## Hardware Revisions
 
-Implementation
+Both revisions share the same stock partition table and Wi-Fi radios, so the partition merge and preinit script are identical. The boards themselves differ:
 
+| Component | V2 | V3 |
+| --- | --- | --- |
+| SoC | Qualcomm IPQ5000 | Qualcomm IPQ5018 |
+| RAM | 256 MB (integrated / SiP) | 256 MB (external chip) |
+| SPI-NAND | Fudan Micro 128 MB, 3.3 V | Winbond 128 MB, 1.8 V |
+| UART logic level | 3.3 V TTL | **1.8 V TTL** (can be modded to 3.3 V) |
+| LED GPIOs | V2 mapping | V3 mapping |
+| Wi-Fi and stock partitions | Same | Same |
 
-1. Device Tree (.dts)
+> [!CAUTION]
+> Do not connect a 3.3 V UART adapter to an unmodified V3 board. Use the firmware image that matches your revision.
 
-dts
+## How It Works
+
+1. **Partition override.** `compatible = "fixed-partitions"` inside `&qpic_nand` replaces the SMEM table at runtime. The factory `0:mibib` partition is not modified.
+2. **Automatic UBI attach.** `ubi.mtd=data` in `bootargs-append` attaches `data` as `ubi1` during early boot.
+3. **Preinit volume setup.** `79_data_overlay` creates the `rootfs_data` volume on `ubi1`, test-mounts it on creation, then removes the redundant `rootfs_data` volume from `ubi0`.
+4. **Read-only protection.** Bootloader and calibration partitions (`0:sbl1`, `0:mibib`, `0:art`, etc.) are marked `read-only`.
+
+## Implementation
+
+### 1. Device Tree
+
+<details>
+<summary>Show DTS excerpt</summary>
+
+```dts
 chosen {
 	bootargs-append = " ubi.mtd=data root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=512K ubi.fm_autoconvert=1";
 	stdout-path = "serial0:115200n8";
@@ -171,10 +193,15 @@ chosen {
 		};
 	};
 };
+```
 
-2. Preinit Script (/files/lib/preinit/79_data_overlay)
+</details>
 
-sh
+### 2. Preinit Script
+
+`files/lib/preinit/79_data_overlay`
+
+```sh
 data_overlay_prepare() {
 	[ -d /sys/class/ubi/ubi1 ] || return 0
 
@@ -210,60 +237,115 @@ data_overlay_prepare() {
 	done
 }
 boot_hook_add preinit_main data_overlay_prepare
+```
 
-Partition Comparison (Stock vs. Modded)
+## Partition Layout
 
+| MTD | Name | Offset | Size | Notes |
+| --- | --- | --- | --- | --- |
+| mtd0 | `0:sbl1` | `0x0000000` | 512 KB | Read-only |
+| mtd1 | `0:mibib` | `0x0080000` | 512 KB | Read-only, untouched |
+| mtd2 | `0:bootconfig` | `0x0100000` | 256 KB | Unchanged |
+| mtd3 | `0:bootconfig1` | `0x0140000` | 256 KB | Unchanged |
+| mtd4 | `0:qsee` | `0x0180000` | 1 MB | Read-only |
+| mtd5 | `0:qsee_1` | `0x0280000` | 1 MB | Read-only |
+| mtd6 | `0:devcfg` | `0x0380000` | 256 KB | Read-only |
+| mtd7 | `0:devcfg_1` | `0x03c0000` | 256 KB | Read-only |
+| mtd8 | `0:cdt` | `0x0400000` | 256 KB | Read-only |
+| mtd9 | `0:cdt_1` | `0x0440000` | 256 KB | Read-only |
+| mtd10 | `0:appsblenv` | `0x0480000` | 512 KB | U-Boot environment |
+| mtd11 | `0:appsbl` | `0x0500000` | 1.25 MB | Read-only (U-Boot) |
+| mtd12 | `0:appsbl_1` | `0x0640000` | 1.25 MB | Read-only |
+| mtd13 | `0:art` | `0x0780000` | 1 MB | Read-only (Wi-Fi calibration and MAC) |
+| mtd14 | `0:training` | `0x0880000` | 512 KB | Read-only |
+| mtd15 | `rootfs` | `0x0900000` | 50 MB | Kernel and SquashFS `/rom` |
+| mtd16 | `data` | `0x3b00000` | 67.875 MB | Merged, holds `/overlay` |
 
-MTD	Partition Name	Start Offset	Stock Size	Modded Size	Notes
-mtd0
-	0:sbl1	0x0000000	0x0080000 (512 KB)	0x0080000	Read-only
-mtd1
-	0:mibib	0x0080000	0x0080000 (512 KB)	0x0080000	Read-only (untouched)
-mtd2
-	0:bootconfig	0x0100000	0x0040000 (256 KB)	0x0040000	Unchanged
-mtd3
-	0:bootconfig1	0x0140000	0x0040000 (256 KB)	0x0040000	Unchanged
-mtd4
-	0:qsee	0x0180000	0x0100000 (1 MB)	0x0100000	Read-only
-mtd5
-	0:qsee_1	0x0280000	0x0100000 (1 MB)	0x0100000	Read-only
-mtd6
-	0:devcfg	0x0380000	0x0040000 (256 KB)	0x0040000	Read-only
-mtd7
-	0:devcfg_1	0x03c0000	0x0040000 (256 KB)	0x0040000	Read-only
-mtd8
-	0:cdt	0x0400000	0x0040000 (256 KB)	0x0040000	Read-only
-mtd9
-	0:cdt_1	0x0440000	0x0040000 (256 KB)	0x0040000	Read-only
-mtd10
-	0:appsblenv	0x0480000	0x0080000 (512 KB)	0x0080000	U-Boot environment
-mtd11
-	0:appsbl	0x0500000	0x0140000 (1.25 MB)	0x0140000	Read-only (U-Boot)
-mtd12
-	0:appsbl_1	0x0640000	0x0140000 (1.25 MB)	0x0140000	Read-only
-mtd13
-	0:art	0x0780000	0x0100000 (1 MB)	0x0100000	Read-only (Wi-Fi calibration & MAC)
-mtd14
-	0:training	0x0880000	0x0080000 (512 KB)	0x0080000	Read-only
-mtd15
-	rootfs	0x0900000	0x3200000 (50 MB)	0x3200000 (50 MB)	Kernel + SquashFS /rom
-mtd16
-	data (merged)	0x3b00000	0x3200000 (rootfs_1)	0x43e0000 (67.875 MB)	Merged mtd16–mtd19 (ubi1_0 -> /overlay)
-mtd17
-	ttyMTD	0x6d00000	0x0120000 (1.125 MB)	Merged into mtd16	Removed
-mtd18
-	productinfo	0x6e20000	0x0080000 (512 KB)	Merged into mtd16	Removed
-mtd19
-	data	0x6ea0000	0x1040000 (16.25 MB)	Merged into mtd16	Removed
+### What gets merged
 
-Partition Comparison (Stock vs. Modded)Ekspor ke Spreadsheet
+| Stock MTD | Name | Offset | Size |
+| --- | --- | --- | --- |
+| mtd16 | `rootfs_1` | `0x3b00000` | 50 MB |
+| mtd17 | `ttyMTD` | `0x6d00000` | 1.125 MB |
+| mtd18 | `productinfo` | `0x6e20000` | 512 KB |
+| mtd19 | `data` | `0x6ea0000` | 16.25 MB |
 
-Verification Logs
+## Installation
 
+### 1. Back up
 
-/proc/mtd Output
+Connect over SSH or UART and copy these partitions to your computer, using the **stock** layout:
 
-text
+- `0:mibib` (mtd1)
+- `0:art` (mtd13)
+- `rootfs_1`, `ttyMTD`, `productinfo`, `data` (mtd16 to mtd19)
+
+Check the names in `/proc/mtd` before dumping.
+
+### 2. Flash
+
+**Already on OpenWrt:** flash the `sysupgrade.bin` for your revision through LuCI, or:
+
+```sh
+sysupgrade -n <image-name>-sysupgrade.bin
+```
+
+**On stock firmware:** boot the `initramfs` image through U-Boot TFTP recovery, then run the command above.
+
+### 3. First boot
+
+If the Wireless menu is missing in LuCI, reboot once.
+
+### 4. Check storage
+
+```sh
+df -h /overlay
+```
+
+`/overlay` should be on `/dev/ubi1_0` with about 56 MB total.
+
+## Upgrades and Factory Reset
+
+`/overlay` lives on `data` (mtd16), while firmware is flashed to `rootfs` (mtd15).
+
+> [!IMPORTANT]
+> Settings and installed packages **survive** `sysupgrade`, even with "Keep settings" unchecked. After upgrading to a different kernel build, old kernel modules in `/overlay` may no longer match. A factory reset avoids this.
+
+For a clean install, boot the new firmware, then use **System → Backup / Flash Firmware → Perform reset**, or run:
+
+```sh
+firstboot && reboot
+```
+
+## Reverting
+
+`0:mibib` is untouched, so flashing a standard OpenWrt image returns to the default partition table:
+
+```sh
+sysupgrade -n <image-name>-sysupgrade.bin
+```
+
+To return to stock firmware, you also need to restore your backups.
+
+## Troubleshooting
+
+**`/overlay` is not on `ubi1_0`.** The `data` partition may still contain old stock data. Format it, then reboot so the preinit script can create the volume.
+
+> [!CAUTION]
+> This erases everything on `data`. Confirm in `/proc/mtd` that `mtd16` is `data` and that `/overlay` is not mounted from `ubi1`.
+
+```sh
+ubidetach -p /dev/mtd16   # an error here is fine if it was not attached
+ubiformat /dev/mtd16 -y
+reboot
+```
+
+## Verification
+
+<details>
+<summary><code>cat /proc/mtd</code></summary>
+
+```text
 dev:    size   erasesize  name
 mtd0: 00080000 00020000 "0:sbl1"
 mtd1: 00080000 00020000 "0:mibib"
@@ -282,10 +364,14 @@ mtd13: 00100000 00020000 "0:art"
 mtd14: 00080000 00020000 "0:training"
 mtd15: 03200000 00020000 "rootfs"
 mtd16: 043e0000 00020000 "data"
+```
 
-Storage Usage (df -h)
+</details>
 
-text
+<details>
+<summary><code>df -h</code></summary>
+
+```text
 Filesystem                Size      Used Available Use% Mounted on
 /dev/root                22.5M     22.5M         0 100% /rom
 tmpfs                    86.0M    356.0K     85.7M   0% /tmp
@@ -293,23 +379,10 @@ tmpfs                     4.0K         0      4.0K   0% /tmp/.ujail
 /dev/ubi1_0              56.0M    256.0K     52.8M   0% /overlay
 overlayfs:/overlay       56.0M    256.0K     52.8M   0% /
 tmpfs                   512.0K         0    512.0K   0% /dev
+```
 
-##Installation & Usage
+</details>
 
-1. First-Time Installation (From Stock or Standard OpenWrt)
+## Disclaimer
 
-1. Back Up Critical Partitions: Before flashing, connect via SSH or UART and back up mtd1 (0:mibib) and mtd13 (0:art) to your computer.
-2. Flash the Modded Firmware:
-	• If already running OpenWrt: Flash the custom sysupgrade.bin image matching your hardware revision (V2 or V3) via LuCI or CLI (sysupgrade -n <image-name>-sysupgrade.bin).
-	• If on Stock Firmware: Boot the custom initramfs image via U-Boot TFTP recovery first, then run sysupgrade -n with the custom sysupgrade.bin.
-3. Reboot If Wireless Is Missing: On the very first boot, if the Wireless menu does not appear in LuCI, simply reboot the router once for the Wi-Fi interfaces to initialize properly.
-4. Verify Storage: Confirm via SSH (df -h) that /overlay is mounted on /dev/ubi1_0 with 56.0M total space.
-
-2. Future Upgrades (sysupgrade) & Factory Reset Note
-
-• Settings Persist Across Upgrades: Please note that because /overlay is stored on a separate partition (mtd16 / data) while the OS/kernel is flashed to mtd15 (rootfs), your previous settings and installed packages will remain intact after updating the firmware—even if you uncheck "Keep settings" during sysupgrade.
-• How to Start Fresh: If you want a clean slate like a fresh installation, perform a factory reset after booting into the updated firmware via LuCI (System → Backup / Flash Firmware → Perform reset) or via SSH using firstboot && reboot.
-
-3. Reverting to Standard Partition Layout
-
-• Since 0:mibib is untouched, simply flash a standard OpenWrt sysupgrade.bin (sysupgrade -n) to return to the default partition table.
+Modifying partitions can brick your router. Proceed at your own risk.
