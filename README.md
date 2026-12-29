@@ -270,6 +270,16 @@ boot_hook_add preinit_main data_overlay_prepare
 | mtd18 | `productinfo` | `0x6e20000` | 512 KB |
 | mtd19 | `data` | `0x6ea0000` | 16.25 MB |
 
+## Downloads
+
+Firmware images are on the [Releases page](../../releases). Pick the files that match your board revision (V2 or V3).
+
+| File type | Use |
+| --- | --- |
+| `initramfs` | TFTP recovery boot from stock firmware |
+| `sysupgrade.bin` | Install or upgrade from OpenWrt |
+| `factory.ubi` | Write to `rootfs` (`0x900000`) from U-Boot |
+
 ## Installation
 
 ### 1. Back up
@@ -345,7 +355,7 @@ To return to stock firmware, you also need to restore your backups.
 
 ## Troubleshooting
 
-**Router seems stuck in the bootloader after a sudden power loss. Please wait.** The bootloader still assumes the stock dual-partition layout, so it may take a while before it selects `rootfs`. Leave the router powered on and do not unplug it again while it is deciding. If it still does not boot, check the UART log to see which slot the bootloader is trying to load.
+**An error appears early in boot after a sudden power loss. Please wait.** The bootloader still assumes the stock dual-partition layout. Leave the router powered on and do not unplug it again; it usually needs some time before it continues booting from `rootfs`. If it does not continue, capture the UART log.
 
 **`/overlay` is not on `ubi1_0`.** The `data` partition may still contain old stock data. Format it, then reboot so the preinit script can create the volume.
 
@@ -400,6 +410,10 @@ tmpfs                   512.0K         0    512.0K   0% /dev
 ```
 
 </details>
+
+## Credits
+
+Based on [openwrt-nss-edma](https://github.com/wenguanglee/openwrt-nss-edma) (branch `c3po-tag-8021q`) by [@wenguanglee](https://github.com/wenguanglee).
 
 ## Disclaimer
 
