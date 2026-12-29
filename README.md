@@ -292,6 +292,22 @@ sysupgrade -n <image-name>-sysupgrade.bin
 
 **On stock firmware:** boot the `initramfs` image through U-Boot TFTP recovery, then run the command above.
 
+### Using a factory image
+
+> [!CAUTION]
+> Write the factory image to `rootfs` at **`0x900000`** only. **Never** write it to `rootfs_1` (`0x3b00000`), which is where the merged `data` partition starts.
+
+From the U-Boot console (UART), with a TFTP server running:
+
+```sh
+tftpboot 0x44000000 <image-name>-factory.ubi
+nand erase 0x900000 0x3200000
+nand write 0x44000000 0x900000 ${filesize}
+reset
+```
+
+Continue only if `tftpboot` reports a successful transfer.
+
 ### 3. First boot
 
 If the Wireless menu is missing in LuCI, reboot once.
@@ -328,6 +344,8 @@ sysupgrade -n <image-name>-sysupgrade.bin
 To return to stock firmware, you also need to restore your backups.
 
 ## Troubleshooting
+
+**Router seems stuck in the bootloader after a sudden power loss. Please wait.** The bootloader still assumes the stock dual-partition layout, so it may take a while before it selects `rootfs`. Leave the router powered on and do not unplug it again while it is deciding. If it still does not boot, check the UART log to see which slot the bootloader is trying to load.
 
 **`/overlay` is not on `ubi1_0`.** The `data` partition may still contain old stock data. Format it, then reboot so the preinit script can create the volume.
 
