@@ -1,4 +1,4 @@
-# Ruijie RG-MA3063 (V2 / V3): NAND Partition Layout Mod
+# Ruijie RG-MA3063 (V2 / V3): SPI NAND Partition Layout Mod
 
 Expand OpenWrt `/overlay` to **56 MB** by merging the unused NAND partitions, without rewriting `0:mibib`.
 
