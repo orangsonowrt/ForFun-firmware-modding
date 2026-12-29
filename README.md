@@ -272,7 +272,7 @@ boot_hook_add preinit_main data_overlay_prepare
 
 ## Downloads
 
-Firmware images are on the [Releases page](../../releases). Pick the files that match your board revision (V2 or V3).
+Firmware images are on the [Releases page](https://github.com/orangsonowrt/ForFun-firmware-modding/releases). Pick the files that match your board revision (V2 or V3).
 
 | File type | Use |
 | --- | --- |
